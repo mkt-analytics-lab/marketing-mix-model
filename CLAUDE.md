@@ -4,9 +4,21 @@ Context for AI assistants (Claude) working in this repository.
 
 ## Project context
 
-<!-- TODO: replace this section with the project description:
-     business problem, users, data sources, success metrics, scope. -->
-MMM that estimates the contribution and ROI of each marketing channel
+Marketing mix model (MMM): estimates the contribution and ROI of each
+marketing channel from weekly aggregated data, to help a head of performance
+or media planner decide how much to invest in each channel.
+
+- **Scope:** measurement engine. A separate repository
+  (`marketing-measurement-agent`) answers questions through an LLM agent
+  using this engine's results.
+- **Evaluation:** prediction on held-out weeks is necessary but not
+  sufficient; the credit split must also be plausible, stable and recover a
+  known truth on synthetic data (ADR 0002).
+- **Data:** Meridian's simulated datasets, pinned by commit and checksum, and
+  our own generator for recovery tests (ADR 0003).
+- **Current phase:** exploration in `notebooks/` (`01_eda`, `02_baseline`,
+  `03_recovery`). The template's example classifier is still in `src/` and is
+  replaced step by step.
 
 ## How we work (collaboration rules)
 
