@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+# Serving image: core + `serving` dependencies only. The runtime stage copies
+# just the virtual environment from the builder: smaller image, no build tools.
+
+FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+
+FROM python:3.13-slim AS builder
+COPY --from=uv /uv /bin/uv
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0
+WORKDIR /app
+
+# Dependencies before the code: this layer is rebuilt only when the lock changes.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-install-project --no-default-groups --group serving
+COPY src/ src/
+RUN uv sync --locked --no-default-groups --group serving --no-editable
+
+FROM python:3.13-slim AS runtime
+RUN useradd --create-home --uid 1000 app
+WORKDIR /app
+COPY --from=builder --chown=app:app /app/.venv /app/.venv
+COPY --chown=app:app configs/ configs/
+# The champion exported by `poe pipeline`: each image ships one model version.
+COPY --chown=app:app models/model.joblib models/model.meta.json models/
+
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    APP_MODEL_PATH=/app/models/model.joblib
+
+USER app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+CMD ["uvicorn", "marketing_mix_model.serving.app:app", "--host", "0.0.0.0", "--port", "8000"]

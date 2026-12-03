@@ -1,0 +1,15 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v0.5.0
+_src_path: gh:damfello/mlops-project-template
+author_name: Duvan Fruto
+description: MMM that estimates the contribution and ROI of each marketing channel
+package_name: marketing_mix_model
+project_name: Marketing Mix Model
+project_slug: marketing-mix-model
+python_version: '3.13'
+run_setup: true
+use_compose: false
+use_dbt: false
+use_dvc: false
+use_monitoring: false
+use_prefect: false

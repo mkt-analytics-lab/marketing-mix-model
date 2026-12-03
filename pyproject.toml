@@ -1,0 +1,174 @@
+[project]
+name = "marketing-mix-model"
+version = "0.1.0"
+description = "MMM that estimates the contribution and ROI of each marketing channel"
+readme = "README.md"
+requires-python = ">=3.13"
+authors = [{ name = "Duvan Fruto" }]
+license = "MIT"
+# Needed by training and serving alike. Keep it small: it ends up in the image.
+dependencies = [
+    "joblib>=1.4",
+    "loguru>=0.7",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pandera>=0.24",
+    "pydantic>=2.8",
+    "pydantic-settings>=2.4",
+    "pyyaml>=6.0",
+    "scikit-learn>=1.5",
+]
+
+[project.scripts]
+marketing-mix-model = "marketing_mix_model.pipelines.run:main"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.0",  # used by FastAPI's TestClient
+    "mypy>=1.13",
+    "pandas-stubs>=2.2",
+    "pip-audit>=2.7",
+    "poethepoet>=0.29",
+    "pre-commit>=4.0",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+    "types-PyYAML>=6.0",
+]
+serving = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
+training = [
+    "mlflow>=3.0",
+]
+notebooks = [
+    "ipykernel>=6.29",
+    "matplotlib>=3.9",
+    "nbstripout>=0.8",
+    "seaborn>=0.13",
+]
+
+[tool.uv]
+# Oldest uv the template is tested with; CI installs the newest that satisfies it.
+required-version = ">=0.13.12"
+# `uv sync` installs every group locally; the Dockerfile installs only `serving`.
+default-groups = [
+    "dev",
+    "serving",
+    "training",
+    "notebooks",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/marketing_mix_model"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py313"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+# E/F: pycodestyle + pyflakes, I: isort, B: bugbear, UP: pyupgrade,
+# SIM: simplifications, N: naming
+select = ["E", "F", "I", "B", "UP", "SIM", "N"]
+# ML convention: capital `X` for feature matrices is allowed.
+ignore = ["N803", "N806"]
+
+[tool.mypy]
+strict = true
+
+[[tool.mypy.overrides]]
+# Libraries without type hints.
+module = ["joblib.*", "sklearn.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra -q --strict-markers --cov=marketing_mix_model --cov-report=term-missing --cov-fail-under=85"
+markers = [
+    "integration: slower tests that exercise several components together",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["src/marketing_mix_model"]
+omit = ["*/__main__.py"]
+
+# Poe the Poet tasks: the same commands run locally and in CI (`uv run poe` lists them).
+[tool.poe.tasks.lint]
+help = "Static checks: ruff lint + format check + type check"
+sequence = ["ruff check .", "ruff format --check .", "mypy src"]
+default_item_type = "cmd"
+
+[tool.poe.tasks.format]
+help = "Auto-format and auto-fix lint issues"
+sequence = ["ruff format .", "ruff check --fix ."]
+default_item_type = "cmd"
+
+[tool.poe.tasks.test]
+help = "Run the test suite with coverage"
+cmd = "pytest"
+
+[tool.poe.tasks.check]
+help = "Everything CI runs: lint + tests"
+sequence = ["lint", "test"]
+
+[tool.poe.tasks.audit]
+help = "Check every locked dependency for known vulnerabilities"
+shell = """
+req=$(mktemp)
+uv export --frozen --all-groups --no-emit-project --output-file "$req" > /dev/null
+pip-audit --requirement "$req" --require-hashes --disable-pip
+status=$?
+rm -f "$req"
+exit $status
+"""
+
+[tool.poe.tasks.pipeline]
+help = "Run the full pipeline: ingest -> validate -> features -> train -> evaluate"
+cmd = "python -m marketing_mix_model.pipelines.run --stage all"
+
+[tool.poe.tasks.export-champion]
+help = "Export the registry's champion to models/ (e.g. after a rollback)"
+cmd = "python -m marketing_mix_model.promotion.promote"
+
+[tool.poe.tasks.serve]
+help = "Run the prediction API locally with auto-reload"
+cmd = "uvicorn marketing_mix_model.serving.app:app --reload --port 8000"
+
+[tool.poe.tasks.mlflow-ui]
+help = "Open the MLflow UI (experiments, runs, models)"
+cmd = "mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000"
+
+[tool.poe.tasks.docker-build]
+help = "Build the serving image"
+cmd = "docker build -t marketing-mix-model:dev ."
+
+[tool.poe.tasks.docker-run]
+help = "Run the serving image"
+cmd = "docker run --rm -p 8000:8000 marketing-mix-model:dev"
+
+[tool.poe.tasks.docker-smoke]
+help = "Start the image and check it loads the model and answers /predict"
+shell = """
+docker run -d --rm --name marketing-mix-model-smoke -p 8000:8000 marketing-mix-model:dev > /dev/null
+trap 'docker rm -f marketing-mix-model-smoke > /dev/null' EXIT
+for i in $(seq 1 30); do
+  if curl -fs localhost:8000/health | grep -q '"model_loaded":true'; then
+    curl -fsS -X POST localhost:8000/predict -H "Content-Type: application/json" \
+      -d '{"records": [{"x1": 1.0, "x2": -0.5, "x3": 0.2, "x4": 0.0}]}'
+    exit $?
+  fi
+  sleep 1
+done
+docker logs marketing-mix-model-smoke
+exit 1
+"""

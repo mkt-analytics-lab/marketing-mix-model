@@ -1,0 +1,47 @@
+"""End-to-end smoke test: the whole pipeline runs on a small dataset."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from mlflow import MlflowClient
+
+from marketing_mix_model.config import get_settings
+from marketing_mix_model.pipelines.run import run
+from marketing_mix_model.promotion.promote import main as export_champion
+
+pytestmark = pytest.mark.integration
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_full_pipeline_runs(tmp_path, monkeypatch):
+    config = yaml.safe_load((PROJECT_ROOT / "configs/config.yaml").read_text())
+    config["data"]["n_samples"] = 1000
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs/config.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.chdir(tmp_path)
+    tracking_uri = f"sqlite:///{tmp_path}/mlflow.db"
+    monkeypatch.setenv("APP_MLFLOW_TRACKING_URI", tracking_uri)
+    get_settings.cache_clear()
+
+    try:
+        run("all")
+        # The same candidate again only ties the champion: nothing changes.
+        run("promote")
+        Path("models/model.joblib").unlink()
+        export_champion()  # `poe export-champion`, e.g. after a rollback
+    finally:
+        get_settings.cache_clear()
+
+    name = config["registry"]["model_name"]
+    assert Path(config["model"]["candidate_path"]).exists()
+    assert Path(config["evaluation"]["metrics_path"]).exists()
+    assert Path("models/model.joblib").exists()
+    meta = json.loads(Path("models/model.meta.json").read_text())
+    assert meta["model_version"] == f"{name}/1"
+    versions = MlflowClient(tracking_uri).search_model_versions(f"name = '{name}'")
+    assert len(versions) == 1
+    shutil.rmtree(tmp_path / "mlruns", ignore_errors=True)
