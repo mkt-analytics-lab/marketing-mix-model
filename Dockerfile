@@ -2,7 +2,7 @@
 # Serving image: core + `serving` dependencies only. The runtime stage copies
 # just the virtual environment from the builder: smaller image, no build tools.
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.13-slim AS builder
 COPY --from=uv /uv /bin/uv
